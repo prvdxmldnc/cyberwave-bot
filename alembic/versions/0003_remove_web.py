@@ -5,8 +5,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 
-revision = '0003_remove_web_add_access_requests'
-down_revision = '0002_reactions_replies'
+revision = "0003_remove_web"
+down_revision = "0002_reactions_replies"
 branch_labels = None
 depends_on = None
 
