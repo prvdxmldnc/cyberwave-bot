@@ -2,7 +2,7 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
@@ -25,6 +25,12 @@ class DeliveryStatus(str, enum.Enum):
     pending = 'pending'
     sent = 'sent'
     failed = 'failed'
+
+
+class AccessRequestStatus(str, enum.Enum):
+    pending = 'pending'
+    approved = 'approved'
+    rejected = 'rejected'
 
 
 class User(Base):
@@ -115,11 +121,14 @@ class Reply(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
-class WebNonce(Base):
-    __tablename__ = 'web_nonces'
+class AccessRequest(Base):
+    __tablename__ = 'access_requests'
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    nonce: Mapped[str] = mapped_column(String(128), unique=True, index=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    requester_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    owner_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    status: Mapped[AccessRequestStatus] = mapped_column(
+        Enum(AccessRequestStatus),
+        default=AccessRequestStatus.pending,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

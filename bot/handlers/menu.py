@@ -9,7 +9,7 @@ from bot.handlers.replies import inbox_menu
 from bot.handlers.start import show_main_menu
 from bot.handlers.subscribers import subscribers_list
 from bot.handlers.subscriptions import subscriptions_menu
-from bot.keyboards.main_menu import MAIN_MENU_BUTTONS, main_menu_keyboard
+from bot.keyboards.main_menu import MAIN_MENU_BUTTONS
 
 router = Router()
 
@@ -39,5 +39,5 @@ async def global_menu_handler(message: Message, state: FSMContext) -> None:
 async def global_menu_callback(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     if callback.message:
-        await callback.message.answer('Главное меню', reply_markup=main_menu_keyboard())
+        await show_main_menu(callback.message)
     await callback.answer()

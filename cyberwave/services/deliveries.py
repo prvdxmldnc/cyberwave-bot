@@ -18,7 +18,7 @@ from cyberwave.models import (
     SubscriptionStatus,
     User,
 )
-from cyberwave.services.rules import filter_category_recipients
+from cyberwave.services.rules import compute_recipient_ids
 
 logger = logging.getLogger(__name__)
 
@@ -34,45 +34,46 @@ async def create_post_and_deliveries(
     session.add(post)
     await session.flush()
 
-    recipients = await _resolve_recipients(session, owner_id, category_id, is_offtopic)
-    session.add_all([Delivery(post_id=post.id, recipient_id=r) for r in recipients])
-    await session.commit()
-    await session.refresh(post)
-    return post
-
-
-async def _resolve_recipients(
-    session: AsyncSession,
-    owner_id: int,
-    category_id: int | None,
-    is_offtopic: bool,
-) -> list[int]:
-    if is_offtopic:
-        rows = await session.scalars(
+    active_subscribers = list(
+        await session.scalars(
             select(Subscription.subscriber_id).where(
                 Subscription.publisher_id == owner_id,
                 Subscription.status == SubscriptionStatus.active,
             )
         )
-        return list(rows)
-
-    if not category_id:
-        return []
-
-    category = await session.get(Category, category_id)
-    if not category or category.access_level.value == 'private':
-        return []
-
-    rows = await session.execute(
-        select(Subscription.subscriber_id, SubscriptionCategory.enabled)
-        .join(SubscriptionCategory, SubscriptionCategory.subscription_id == Subscription.id)
-        .where(
-            Subscription.publisher_id == owner_id,
-            Subscription.status == SubscriptionStatus.active,
-            SubscriptionCategory.category_id == category_id,
-        )
     )
-    return filter_category_recipients(list(rows.all()))
+
+    category_rows: list[tuple[int, bool]] = []
+    if not is_offtopic and category_id:
+        category = await session.get(Category, category_id)
+        if category and category.access_level.value != 'private':
+            rows = await session.execute(
+                select(Subscription.subscriber_id, SubscriptionCategory.enabled)
+                .join(SubscriptionCategory, SubscriptionCategory.subscription_id == Subscription.id)
+                .where(
+                    Subscription.publisher_id == owner_id,
+                    Subscription.status == SubscriptionStatus.active,
+                    SubscriptionCategory.category_id == category_id,
+                )
+            )
+            category_rows = list(rows.all())
+
+    recipients = compute_recipient_ids(is_offtopic, active_subscribers, category_rows)
+    session.add_all([Delivery(post_id=post.id, recipient_id=r) for r in recipients])
+
+    logger.info(
+        'publish owner_id=%s category_id=%s is_offtopic=%s subscribers_found=%s recipients_count=%s deliveries_created=%s',
+        owner_id,
+        category_id,
+        is_offtopic,
+        len(active_subscribers),
+        len(recipients),
+        len(recipients),
+    )
+
+    await session.commit()
+    await session.refresh(post)
+    return post
 
 
 async def fetch_pending_deliveries(session: AsyncSession, limit: int = 20) -> list[Delivery]:
@@ -84,16 +85,6 @@ async def fetch_pending_deliveries(session: AsyncSession, limit: int = 20) -> li
         .limit(limit)
     )
     return list(rows)
-
-
-async def run_delivery_worker(bot: Bot, session_factory: async_sessionmaker[AsyncSession]) -> None:
-    while True:
-        async with session_factory() as session:
-            batch = await fetch_pending_deliveries(session)
-            for delivery in batch:
-                await _send_delivery(bot, session, delivery)
-            await session.commit()
-        await asyncio.sleep(0.7)
 
 
 def _post_actions_keyboard(post_id: int) -> InlineKeyboardMarkup:
@@ -110,6 +101,20 @@ def _post_actions_keyboard(post_id: int) -> InlineKeyboardMarkup:
     )
 
 
+async def run_delivery_worker(bot: Bot, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    while True:
+        try:
+            async with session_factory() as session:
+                batch = await fetch_pending_deliveries(session)
+                logger.info('worker fetch count=%s', len(batch))
+                for delivery in batch:
+                    await _send_delivery(bot, session, delivery)
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('worker loop error=%s', exc)
+        await asyncio.sleep(0.7)
+
+
 async def _send_delivery(bot: Bot, session: AsyncSession, delivery: Delivery) -> None:
     post = await session.get(Post, delivery.post_id)
     recipient = await session.get(User, delivery.recipient_id)
@@ -123,39 +128,37 @@ async def _send_delivery(bot: Bot, session: AsyncSession, delivery: Delivery) ->
     category_name = category.name if category else 'Офтоп'
     text = f'{owner.full_name if owner else post.owner_id} · {category_name}\n\n{post.text}\n\nНастроить подписку: ⭐️ Подписки'
 
-    for attempt in range(3):
+    try:
+        await bot.send_message(recipient.tg_id, text, reply_markup=_post_actions_keyboard(post.id))
+        delivery.status = DeliveryStatus.sent
+        delivery.sent_at = datetime.utcnow()
+        logger.info('delivery sent id=%s recipient=%s', delivery.id, recipient.id)
+    except TelegramRetryAfter as exc:
+        wait_seconds = int(getattr(exc, 'retry_after', 1))
+        logger.info('delivery retry id=%s wait=%s', delivery.id, wait_seconds)
+        await asyncio.sleep(wait_seconds)
         try:
-            await bot.send_message(
-                recipient.tg_id,
-                text,
-                reply_markup=_post_actions_keyboard(post.id),
-            )
+            await bot.send_message(recipient.tg_id, text, reply_markup=_post_actions_keyboard(post.id))
             delivery.status = DeliveryStatus.sent
             delivery.sent_at = datetime.utcnow()
-            logger.info('delivery sent id=%s recipient=%s', delivery.id, recipient.id)
-            return
-        except TelegramRetryAfter as exc:
-            wait_seconds = int(getattr(exc, 'retry_after', 1))
-            logger.info('delivery retry id=%s wait=%ss', delivery.id, wait_seconds)
-            await asyncio.sleep(wait_seconds)
-        except TelegramForbiddenError as exc:
+        except Exception as retry_exc:  # noqa: BLE001
             delivery.status = DeliveryStatus.failed
-            delivery.last_error = str(exc)
-            subscription = await session.scalar(
-                select(Subscription).where(
-                    and_(
-                        Subscription.publisher_id == post.owner_id,
-                        Subscription.subscriber_id == recipient.id,
-                    )
+            delivery.last_error = str(retry_exc)
+    except TelegramForbiddenError as exc:
+        delivery.status = DeliveryStatus.failed
+        delivery.last_error = str(exc)
+        subscription = await session.scalar(
+            select(Subscription).where(
+                and_(
+                    Subscription.publisher_id == post.owner_id,
+                    Subscription.subscriber_id == recipient.id,
                 )
             )
-            if subscription:
-                subscription.status = SubscriptionStatus.inactive
-            logger.warning('delivery forbidden id=%s recipient=%s', delivery.id, recipient.id)
-            return
-        except Exception as exc:  # noqa: BLE001
-            delivery.last_error = str(exc)
-            logger.warning('delivery failed attempt=%s id=%s', attempt + 1, delivery.id)
-            await asyncio.sleep(1)
-
-    delivery.status = DeliveryStatus.failed
+        )
+        if subscription:
+            subscription.status = SubscriptionStatus.inactive
+        logger.info('delivery forbidden id=%s recipient=%s', delivery.id, recipient.id)
+    except Exception as exc:  # noqa: BLE001
+        delivery.status = DeliveryStatus.failed
+        delivery.last_error = str(exc)
+        logger.info('delivery failed id=%s', delivery.id)

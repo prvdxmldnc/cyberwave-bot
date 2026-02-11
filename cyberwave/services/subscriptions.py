@@ -1,7 +1,16 @@
-from sqlalchemy import and_, select
+from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from cyberwave.models import AccessLevel, Category, Subscription, SubscriptionCategory, SubscriptionStatus, User
+from cyberwave.models import (
+    AccessLevel,
+    AccessRequest,
+    AccessRequestStatus,
+    Category,
+    Subscription,
+    SubscriptionCategory,
+    SubscriptionStatus,
+    User,
+)
 
 
 async def get_user_by_profile_token(session: AsyncSession, token: str) -> User | None:
@@ -24,9 +33,8 @@ async def get_or_create_subscription(
         )
     )
     if subscription:
-        if subscription.status != SubscriptionStatus.active:
-            subscription.status = SubscriptionStatus.active
-            await session.commit()
+        subscription.status = SubscriptionStatus.active
+        await session.commit()
         return subscription
 
     subscription = Subscription(
@@ -65,29 +73,18 @@ async def upsert_subscription_category(
     await session.commit()
 
 
-async def list_subscribable_categories(session: AsyncSession, publisher_id: int) -> list[Category]:
-    result = await session.scalars(
-        select(Category).where(
-            Category.owner_id == publisher_id,
-            Category.is_deleted.is_(False),
-            Category.access_level == AccessLevel.subscribers,
-        )
-    )
-    return list(result)
+async def list_owner_categories(
+    session: AsyncSession,
+    owner_id: int,
+    levels: list[AccessLevel] | None = None,
+) -> list[Category]:
+    query = select(Category).where(Category.owner_id == owner_id, Category.is_deleted.is_(False))
+    if levels:
+        query = query.where(Category.access_level.in_(levels))
+    return list(await session.scalars(query.order_by(Category.id)))
 
 
-async def list_subscriptions_for_user(session: AsyncSession, subscriber_id: int) -> list[Subscription]:
-    result = await session.scalars(
-        select(Subscription)
-        .where(Subscription.subscriber_id == subscriber_id, Subscription.status == SubscriptionStatus.active)
-        .order_by(Subscription.id)
-    )
-    return list(result)
-
-
-async def get_subscription_with_owner(
-    session: AsyncSession, subscriber_id: int, index: int
-) -> tuple[Subscription, User] | None:
+async def list_subscriptions_for_user(session: AsyncSession, subscriber_id: int) -> list[tuple[Subscription, User]]:
     rows = await session.execute(
         select(Subscription, User)
         .join(User, User.id == Subscription.publisher_id)
@@ -95,18 +92,30 @@ async def get_subscription_with_owner(
             Subscription.subscriber_id == subscriber_id,
             Subscription.status == SubscriptionStatus.active,
         )
-        .order_by(Subscription.id)
+        .order_by(Subscription.id.desc())
     )
-    items = rows.all()
-    if index < 1 or index > len(items):
-        return None
-    return items[index - 1]
+    return rows.all()
+
+
+async def list_subscribers_for_publisher(session: AsyncSession, publisher_id: int) -> list[tuple[Subscription, User]]:
+    rows = await session.execute(
+        select(Subscription, User)
+        .join(User, User.id == Subscription.subscriber_id)
+        .where(Subscription.publisher_id == publisher_id)
+        .order_by(Subscription.id.desc())
+    )
+    return rows.all()
 
 
 async def list_categories_for_subscription(
     session: AsyncSession,
     subscription: Subscription,
+    include_private: bool = False,
 ) -> list[tuple[Category, bool]]:
+    allowed_levels = [AccessLevel.subscribers, AccessLevel.link]
+    if include_private:
+        allowed_levels.append(AccessLevel.private)
+
     rows = await session.execute(
         select(Category, SubscriptionCategory.enabled)
         .outerjoin(
@@ -119,39 +128,30 @@ async def list_categories_for_subscription(
         .where(
             Category.owner_id == subscription.publisher_id,
             Category.is_deleted.is_(False),
-            Category.access_level.in_([AccessLevel.subscribers, AccessLevel.link]),
+            Category.access_level.in_(allowed_levels),
         )
         .order_by(Category.id)
     )
     return [(cat, bool(enabled)) for cat, enabled in rows.all()]
 
 
-async def list_subscribers_for_publisher(session: AsyncSession, publisher_id: int) -> list[tuple[Subscription, User]]:
+async def create_access_request(session: AsyncSession, requester_id: int, owner_id: int) -> AccessRequest:
+    request = AccessRequest(
+        requester_id=requester_id,
+        owner_id=owner_id,
+        status=AccessRequestStatus.pending,
+    )
+    session.add(request)
+    await session.commit()
+    await session.refresh(request)
+    return request
+
+
+async def list_pending_access_requests(session: AsyncSession, owner_id: int) -> list[tuple[AccessRequest, User]]:
     rows = await session.execute(
-        select(Subscription, User)
-        .join(User, User.id == Subscription.subscriber_id)
-        .where(Subscription.publisher_id == publisher_id)
-        .order_by(Subscription.id)
+        select(AccessRequest, User)
+        .join(User, User.id == AccessRequest.requester_id)
+        .where(AccessRequest.owner_id == owner_id, AccessRequest.status == AccessRequestStatus.pending)
+        .order_by(desc(AccessRequest.id))
     )
     return rows.all()
-
-
-async def get_publisher_subscription_by_index(
-    session: AsyncSession,
-    publisher_id: int,
-    index: int,
-) -> tuple[Subscription, User] | None:
-    items = await list_subscribers_for_publisher(session, publisher_id)
-    if index < 1 or index > len(items):
-        return None
-    return items[index - 1]
-
-
-async def toggle_subscription_block(session: AsyncSession, subscription: Subscription) -> Subscription:
-    subscription.status = (
-        SubscriptionStatus.blocked
-        if subscription.status != SubscriptionStatus.blocked
-        else SubscriptionStatus.active
-    )
-    await session.commit()
-    return subscription
