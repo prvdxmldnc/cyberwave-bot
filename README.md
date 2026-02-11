@@ -9,6 +9,28 @@
 ## Тесты
 - `pytest`
 
+## Server deploy
+```bash
+cp .env.example .env
+vim .env
+chmod +x deploy.sh scripts/rollback.sh
+./deploy.sh
+make ps
+make logs
+```
+
+## Rollback
+```bash
+./scripts/rollback.sh <commit-or-tag>
+git checkout main
+./deploy.sh
+```
+
+## .env example
+```bash
+cat .env.example
+```
+
 ## Прогресс
 - Шаг 1: каркас + модели + alembic + docker-compose.
 - Шаг 2: бот `/start` + главное меню + регистрация user.
