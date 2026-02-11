@@ -62,12 +62,12 @@ done
 
 echo "[INFO] Waiting for web health endpoint..."
 for attempt in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:8000/health" >/dev/null; then
+  if curl -fsS "http://127.0.0.1:8080/health" >/dev/null; then
     break
   fi
 
   if [[ ${attempt} -eq 60 ]]; then
-    echo "[ERROR] Web health check failed after timeout: http://127.0.0.1:8000/health" >&2
+    echo "[ERROR] Web health check failed after timeout: http://127.0.0.1:8080/health" >&2
     docker compose -p "${PROJECT_NAME}" ps
     exit 1
   fi

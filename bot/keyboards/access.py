@@ -1,5 +1,6 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.keyboards.common import append_menu_button
 from cyberwave.config import settings
 from cyberwave.models import AccessLevel, Category
 from cyberwave.services.links import category_bot_link
@@ -11,7 +12,7 @@ def categories_keyboard(categories: list[Category]) -> InlineKeyboardMarkup:
         for cat in categories
     ]
     rows.append([InlineKeyboardButton(text='+ Категория', callback_data='cat_add')])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return append_menu_button(rows)
 
 
 def category_manage_keyboard(category: Category) -> InlineKeyboardMarkup:
@@ -21,8 +22,8 @@ def category_manage_keyboard(category: Category) -> InlineKeyboardMarkup:
         AccessLevel.link: '🔗 Только по ссылке',
     }
     link = category_bot_link(settings.bot_username, category.token)
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+    return append_menu_button(
+        [
             [InlineKeyboardButton(text='Переименовать', callback_data=f'cat_rename:{category.id}')],
             [InlineKeyboardButton(text='Удалить', callback_data=f'cat_delete:{category.id}')],
             [

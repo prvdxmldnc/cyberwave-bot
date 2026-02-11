@@ -1,51 +1,40 @@
-# Cyberwave MVP
+# Cyberwave MVP / v0.2
 
-## Запуск
-1. `cp .env.example .env`
-2. `docker compose up --build -d db`
-3. `docker compose run --rm bot alembic upgrade head`
-4. `docker compose up --build bot web`
-
-## Тесты
-- `pytest`
-
-## Server deploy
+## Local run
 ```bash
 cp .env.example .env
-vim .env
-chmod +x deploy.sh scripts/rollback.sh
-./deploy.sh
-make ps
-make logs
+docker compose -p cyberwave up -d --build
 make migrate
 ```
 
-## Deploy smoke test
+## Server deploy
+```bash
+chmod +x deploy.sh scripts/rollback.sh
+./deploy.sh
+docker compose -p cyberwave logs -f
+```
+
+## Migrations smoke-test
 ```bash
 docker compose -p cyberwave up -d db web
-docker compose -p cyberwave run --rm web alembic upgrade head
+make migrate
 docker compose -p cyberwave exec -T db psql -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-cyberwave} -c '\dt'
 ```
 
-## Rollback
+## Two-user Telegram manual test (A=author, B=subscriber)
 ```bash
-./scripts/rollback.sh <commit-or-tag>
-git checkout main
-./deploy.sh
+# 1) A: /start -> меню, создать категорию, отправить пост
+# 2) B: /start u_<profile_token> -> подписаться -> получить пост
+# 3) B: нажать 👍/❤️/🔥 и ↩️ Ответить
+# 4) A: 🗂 Мои посты -> Открыть (видны агрегаты), 💬 Входящие (видны ответы)
+# 5) Проверить: из любого "введите номер" нажатие кнопок меню выводит в нужный экран
 ```
 
-## .env example
+## Commands
 ```bash
-cat .env.example
+make up
+make ps
+make logs
+make migrate
+make smoke-migrate
 ```
-
-## Прогресс
-- Шаг 1: каркас + модели + alembic + docker-compose.
-- Шаг 2: бот `/start` + главное меню + регистрация user.
-- Шаг 3: категории (CRUD) + “Доступ” + ссылки.
-
-- Шаг 4: подписка по u_/c_ + управление подписками.
-- Шаг 5: постинг + outbox deliveries + воркер рассылки.
-- Шаг 6: "Подписчики" (список + изменить + блок).
-- Шаг 7: сайт (просмотр постов) + auth через web_<nonce>.
-- Шаг 8: pytest на ключевую бизнес-логику (получатели, доступы, ссылки).

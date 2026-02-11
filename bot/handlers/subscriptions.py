@@ -1,11 +1,13 @@
 from aiogram import F, Router
-from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
+from bot.keyboards.common import menu_inline_keyboard
 from bot.keyboards.subscriptions import categories_toggle_keyboard, subscribe_button
+from cyberwave.config import settings
 from cyberwave.db import SessionLocal
+from cyberwave.models import Subscription
 from cyberwave.services.subscriptions import (
     get_category_by_token,
     get_or_create_subscription,
@@ -16,11 +18,8 @@ from cyberwave.services.subscriptions import (
     list_subscriptions_for_user,
     upsert_subscription_category,
 )
-from cyberwave.models import Subscription
-
-from cyberwave.config import settings
-from cyberwave.services.web_auth import attach_nonce_to_user
 from cyberwave.services.users import get_or_create_user
+from cyberwave.services.web_auth import attach_nonce_to_user
 
 router = Router()
 
@@ -29,59 +28,48 @@ class SubState(StatesGroup):
     choose_subscription_number = State()
 
 
-@router.message(CommandStart(deep_link=True, magic=F.args.startswith('u_')))
-async def start_profile_subscription(message: Message, command, state: FSMContext) -> None:  # type: ignore[no-untyped-def]
+async def handle_start_profile(message: Message, token: str) -> None:
     if not message.from_user:
         return
-    token = command.args[2:]
-    await state.update_data(profile_token=token)
     async with SessionLocal() as session:
         user = await get_or_create_user(session, message.from_user.id, message.from_user.username, message.from_user.full_name)
         publisher = await get_user_by_profile_token(session, token)
     if not publisher or publisher.id == user.id:
-        await message.answer('Профиль не найден')
+        await message.answer('Профиль не найден', reply_markup=menu_inline_keyboard())
         return
-    await message.answer(f'Профиль автора: {publisher.full_name}', reply_markup=subscribe_button('sub_profile'))
+    await message.answer(f'Профиль автора: {publisher.full_name}', reply_markup=subscribe_button(f'sub_profile:{token}'))
 
 
-@router.message(CommandStart(deep_link=True, magic=F.args.startswith('c_')))
-async def start_category_subscription(message: Message, command, state: FSMContext) -> None:  # type: ignore[no-untyped-def]
-    if not message.from_user:
-        return
-    token = command.args[2:]
-    await state.update_data(category_token=token)
+async def handle_start_category(message: Message, token: str) -> None:
     async with SessionLocal() as session:
         category = await get_category_by_token(session, token)
     if not category:
-        await message.answer('Категория не найдена')
+        await message.answer('Категория не найдена', reply_markup=menu_inline_keyboard())
         return
     await message.answer(
         f'Подписаться на автора в категорию {category.name}',
-        reply_markup=subscribe_button('sub_category'),
+        reply_markup=subscribe_button(f'sub_category:{token}'),
     )
 
 
-
-
-@router.message(CommandStart(deep_link=True, magic=F.args.startswith('web_')))
-async def start_web_auth(message: Message, command) -> None:  # type: ignore[no-untyped-def]
+async def handle_start_web(message: Message, nonce: str) -> None:
     if not message.from_user:
         return
-    nonce = command.args[4:]
     async with SessionLocal() as session:
         user = await get_or_create_user(session, message.from_user.id, message.from_user.username, message.from_user.full_name)
         await attach_nonce_to_user(session, nonce, user.id)
-    url = f"{settings.public_base_url.rstrip('/')}/auth/complete?nonce={nonce}" if settings.public_base_url else f"/auth/complete?nonce={nonce}"
-    await message.answer(f'Открыть сайт: {url}')
-@router.callback_query(F.data == 'sub_profile')
-async def subscribe_from_profile(callback: CallbackQuery, state: FSMContext) -> None:
+    if settings.public_base_url:
+        url = f"{settings.public_base_url.rstrip('/')}/auth/complete?nonce={nonce}"
+    else:
+        url = f"/auth/complete?nonce={nonce}"
+    await message.answer(f'Открыть сайт: {url}', reply_markup=menu_inline_keyboard())
+
+
+@router.callback_query(F.data.startswith('sub_profile:'))
+async def subscribe_from_profile(callback: CallbackQuery) -> None:
     if not callback.from_user:
         return
-    data = await state.get_data()
-    token = data.get('profile_token')
-    if not token:
-        await callback.answer('Токен не найден', show_alert=True)
-        return
+    token = callback.data.split(':', 1)[1]
     async with SessionLocal() as session:
         subscriber = await get_or_create_user(session, callback.from_user.id, callback.from_user.username, callback.from_user.full_name)
         publisher = await get_user_by_profile_token(session, token)
@@ -93,19 +81,15 @@ async def subscribe_from_profile(callback: CallbackQuery, state: FSMContext) -> 
         for category in categories:
             await upsert_subscription_category(session, sub.id, category.id, True)
 
-    await callback.message.answer('Подписка активна. Категории подключены.')
+    await callback.message.answer('Подписка активна. Категории подключены.', reply_markup=menu_inline_keyboard())
     await callback.answer('Готово')
 
 
-@router.callback_query(F.data == 'sub_category')
-async def subscribe_from_category(callback: CallbackQuery, state: FSMContext) -> None:
+@router.callback_query(F.data.startswith('sub_category:'))
+async def subscribe_from_category(callback: CallbackQuery) -> None:
     if not callback.from_user:
         return
-    data = await state.get_data()
-    token = data.get('category_token')
-    if not token:
-        await callback.answer('Токен не найден', show_alert=True)
-        return
+    token = callback.data.split(':', 1)[1]
     async with SessionLocal() as session:
         subscriber = await get_or_create_user(session, callback.from_user.id, callback.from_user.username, callback.from_user.full_name)
         category = await get_category_by_token(session, token)
@@ -115,7 +99,7 @@ async def subscribe_from_category(callback: CallbackQuery, state: FSMContext) ->
         sub = await get_or_create_subscription(session, subscriber.id, category.owner_id)
         await upsert_subscription_category(session, sub.id, category.id, True)
 
-    await callback.message.answer('Подписка включена для выбранной категории.')
+    await callback.message.answer('Подписка включена для выбранной категории.', reply_markup=menu_inline_keyboard())
     await callback.answer('Готово')
 
 
@@ -131,20 +115,20 @@ async def subscriptions_menu(message: Message, state: FSMContext) -> None:
             owner = await session.get(type(user), sub.publisher_id)
             lines.append(f'{idx}) {owner.full_name if owner else sub.publisher_id}')
     await state.set_state(SubState.choose_subscription_number)
-    await message.answer('Ваши подписки:\n' + ('\n'.join(lines) if lines else 'пусто') + '\n\nВведите номер')
+    await message.answer('Ваши подписки:\n' + ('\n'.join(lines) if lines else 'пусто') + '\n\nВведите номер', reply_markup=menu_inline_keyboard())
 
 
 @router.message(SubState.choose_subscription_number)
 async def choose_subscription(message: Message, state: FSMContext) -> None:
     if not message.from_user or not message.text or not message.text.isdigit():
-        await message.answer('Введите номер цифрой')
+        await message.answer('Введите номер цифрой', reply_markup=menu_inline_keyboard())
         return
     idx = int(message.text)
     async with SessionLocal() as session:
         user = await get_or_create_user(session, message.from_user.id, message.from_user.username, message.from_user.full_name)
         payload = await get_subscription_with_owner(session, user.id, idx)
         if not payload:
-            await message.answer('Не найдено')
+            await message.answer('Не найдено', reply_markup=menu_inline_keyboard())
             return
         sub, owner = payload
         categories = await list_categories_for_subscription(session, sub)
@@ -189,4 +173,4 @@ async def toggle_category(callback: CallbackQuery, state: FSMContext) -> None:
 async def sub_done(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await callback.answer('Сохранено')
-    await callback.message.answer('Готово')
+    await callback.message.answer('Готово', reply_markup=menu_inline_keyboard())

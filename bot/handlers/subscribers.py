@@ -4,6 +4,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.keyboards.subscriptions import categories_toggle_keyboard
+from bot.keyboards.common import menu_inline_keyboard
 from cyberwave.db import SessionLocal
 from cyberwave.models import Subscription
 from cyberwave.services.subscriptions import (

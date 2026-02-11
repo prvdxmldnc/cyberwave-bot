@@ -94,6 +94,27 @@ class Delivery(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class Reaction(Base):
+    __tablename__ = 'reactions'
+    __table_args__ = (UniqueConstraint('post_id', 'user_id', name='uq_reaction_post_user'),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    post_id: Mapped[int] = mapped_column(ForeignKey('posts.id'))
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    emoji: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Reply(Base):
+    __tablename__ = 'replies'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    post_id: Mapped[int] = mapped_column(ForeignKey('posts.id'))
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class WebNonce(Base):
     __tablename__ = 'web_nonces'
 

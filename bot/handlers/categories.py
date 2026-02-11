@@ -4,6 +4,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from bot.keyboards.access import categories_keyboard, category_manage_keyboard
+from bot.keyboards.common import menu_inline_keyboard
 from cyberwave.db import SessionLocal
 from cyberwave.services.access import (
     create_category,
@@ -137,7 +138,7 @@ async def category_delete_action(callback: CallbackQuery) -> None:
             return
         await delete_category(session, category)
         categories = await list_categories(session, user.id)
-    await callback.message.edit_text('Категория удалена')
+    await callback.message.edit_text('Категория удалена', reply_markup=menu_inline_keyboard())
     await callback.message.answer('Ваши категории:', reply_markup=categories_keyboard(categories))
     await callback.answer()
 
