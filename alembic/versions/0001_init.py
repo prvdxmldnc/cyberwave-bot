@@ -2,6 +2,7 @@
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 
 revision = '0001_init'
@@ -10,15 +11,53 @@ branch_labels = None
 depends_on = None
 
 
-access_level = sa.Enum('subscribers', 'private', 'link', name='accesslevel')
-subscription_status = sa.Enum('active', 'blocked', 'inactive', name='subscriptionstatus')
-delivery_status = sa.Enum('pending', 'sent', 'failed', name='deliverystatus')
+access_level = postgresql.ENUM(
+    'subscribers',
+    'private',
+    'link',
+    name='accesslevel',
+)
+subscription_status = postgresql.ENUM(
+    'active',
+    'blocked',
+    'inactive',
+    name='subscriptionstatus',
+)
+delivery_status = postgresql.ENUM(
+    'pending',
+    'sent',
+    'failed',
+    name='deliverystatus',
+)
+
+access_level_column = postgresql.ENUM(
+    'subscribers',
+    'private',
+    'link',
+    name='accesslevel',
+    create_type=False,
+)
+subscription_status_column = postgresql.ENUM(
+    'active',
+    'blocked',
+    'inactive',
+    name='subscriptionstatus',
+    create_type=False,
+)
+delivery_status_column = postgresql.ENUM(
+    'pending',
+    'sent',
+    'failed',
+    name='deliverystatus',
+    create_type=False,
+)
 
 
 def upgrade() -> None:
-    access_level.create(op.get_bind(), checkfirst=True)
-    subscription_status.create(op.get_bind(), checkfirst=True)
-    delivery_status.create(op.get_bind(), checkfirst=True)
+    bind = op.get_bind()
+    access_level.create(bind, checkfirst=True)
+    subscription_status.create(bind, checkfirst=True)
+    delivery_status.create(bind, checkfirst=True)
 
     op.create_table(
         'users',
@@ -37,7 +76,7 @@ def upgrade() -> None:
         sa.Column('id', sa.Integer(), primary_key=True),
         sa.Column('owner_id', sa.Integer(), sa.ForeignKey('users.id'), nullable=False),
         sa.Column('name', sa.String(length=255), nullable=False),
-        sa.Column('access_level', access_level, nullable=False),
+        sa.Column('access_level', access_level_column, nullable=False),
         sa.Column('token', sa.String(length=64), nullable=False, unique=True),
         sa.Column('is_deleted', sa.Boolean(), nullable=False),
         sa.Column('created_at', sa.DateTime(), nullable=False),
@@ -59,7 +98,7 @@ def upgrade() -> None:
         sa.Column('id', sa.Integer(), primary_key=True),
         sa.Column('subscriber_id', sa.Integer(), sa.ForeignKey('users.id'), nullable=False),
         sa.Column('publisher_id', sa.Integer(), sa.ForeignKey('users.id'), nullable=False),
-        sa.Column('status', subscription_status, nullable=False),
+        sa.Column('status', subscription_status_column, nullable=False),
         sa.Column('created_at', sa.DateTime(), nullable=False),
         sa.UniqueConstraint('subscriber_id', 'publisher_id', name='uq_subscriber_publisher'),
     )
@@ -78,7 +117,7 @@ def upgrade() -> None:
         sa.Column('id', sa.Integer(), primary_key=True),
         sa.Column('post_id', sa.Integer(), sa.ForeignKey('posts.id'), nullable=False),
         sa.Column('recipient_id', sa.Integer(), sa.ForeignKey('users.id'), nullable=False),
-        sa.Column('status', delivery_status, nullable=False),
+        sa.Column('status', delivery_status_column, nullable=False),
         sa.Column('created_at', sa.DateTime(), nullable=False),
         sa.Column('sent_at', sa.DateTime(), nullable=True),
         sa.Column('last_error', sa.Text(), nullable=True),
@@ -107,6 +146,8 @@ def downgrade() -> None:
     op.drop_index('ix_users_profile_token', table_name='users')
     op.drop_index('ix_users_tg_id', table_name='users')
     op.drop_table('users')
-    delivery_status.drop(op.get_bind(), checkfirst=True)
-    subscription_status.drop(op.get_bind(), checkfirst=True)
-    access_level.drop(op.get_bind(), checkfirst=True)
+
+    bind = op.get_bind()
+    delivery_status.drop(bind, checkfirst=True)
+    subscription_status.drop(bind, checkfirst=True)
+    access_level.drop(bind, checkfirst=True)

@@ -17,6 +17,14 @@ chmod +x deploy.sh scripts/rollback.sh
 ./deploy.sh
 make ps
 make logs
+make migrate
+```
+
+## Deploy smoke test
+```bash
+docker compose -p cyberwave up -d db web
+docker compose -p cyberwave run --rm web alembic upgrade head
+docker compose -p cyberwave exec -T db psql -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-cyberwave} -c '\dt'
 ```
 
 ## Rollback
