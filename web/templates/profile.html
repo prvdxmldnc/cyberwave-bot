@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <body>
+    <h1>{{ author.full_name }}</h1>
+    {% if login_link %}
+      <a href="{{ login_link }}">Войти через Telegram</a>
+    {% elif can_view %}
+      <h3>Посты</h3>
+      <ul>
+        {% for post in posts %}
+          <li>{{ post.text }}</li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>Подпишитесь в боте</p>
+      <a href="{{ bot_link }}">Профиль в Telegram</a>
+    {% endif %}
+  </body>
+</html>
